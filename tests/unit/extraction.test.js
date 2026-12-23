@@ -152,3 +152,33 @@ test('past dates and return-before-departure are rejected', () => {
   const p = extractAndMerge('BOM LHR business 2 pax one way 01/09/2026', null);
   assert.equal(p.departure_date, null);
 });
+
+test('a return keyword separated from the date still fills the return leg, never the departure', () => {
+  const known = extractAndMerge('BOM LHR business 2 pax 17 Nov 2026', null);
+  assert.equal(known.departure_date, '2026-11-17');
+  for (const reply of ['Return, 25 November 2026', 'Return: 25 Nov', 'Return date: 25 Nov 2026', 'Return flight 25 Nov', 'Return, 25th', 'Round trip, 25 Nov', 'coming back, 25 Nov']) {
+    const r = extractAndMerge(reply, known);
+    assert.equal(r.departure_date, '2026-11-17', reply);
+    assert.equal(r.return_date, '2026-11-25', reply);
+    assert.equal(r.trip_type, 'ROUND_TRIP', reply);
+    assert.deepEqual(r.missing_fields, [], reply);
+  }
+  // A complete trip: only the return leg moves.
+  const complete = extractAndMerge('Return, 25 Nov', known);
+  const moved = extractAndMerge('Return, 27 Nov', complete);
+  assert.deepEqual([moved.departure_date, moved.return_date], ['2026-11-17', '2026-11-27']);
+  // A return before the departure is refused and asked again; the departure is kept.
+  const early = extractAndMerge('Return, 10 Nov', known);
+  assert.deepEqual([early.departure_date, early.return_date], ['2026-11-17', null]);
+  assert.ok(early.missing_fields.includes('return_date'));
+});
+
+test('"return" as a trip type does not turn the departure into a return date', () => {
+  const first = extractAndMerge('BOM LHR business return, 17 Nov, 2 pax', null);
+  assert.deepEqual([first.departure_date, first.return_date, first.trip_type], ['2026-11-17', null, 'ROUND_TRIP']);
+  const known = extractAndMerge('BOM LHR business 2 pax 17 Nov 2026', null);
+  for (const [reply, trip] of [['I need a return, leaving 19 Nov', 'ROUND_TRIP'], ['No return, 19 Nov', 'ONE_WAY']]) {
+    const r = extractAndMerge(reply, known);
+    assert.deepEqual([r.departure_date, r.return_date, r.trip_type], ['2026-11-19', null, trip], reply);
+  }
+});
